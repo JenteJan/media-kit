@@ -78,16 +78,36 @@ val downloadDependencies by tasks.registering {
         project.delete(outputDirectory)
         outputDirectory.mkdirs()
 
+        // A libmpv built here, to try a new build before it is released:
+        // the jars in that folder, as they come out of libmpv-android-video-build,
+        // in place of the downloads.
+        val localJars = System.getenv("CHUDDER_LIBMPV_JARS")?.let(::File)
+        if (localJars != null) {
+            val jars = localJars.listFiles { file -> file.name.endsWith(".jar") }.orEmpty()
+            if (jars.isEmpty()) throw GradleException("No jars in CHUDDER_LIBMPV_JARS=$localJars")
+            jars.forEach { jar ->
+                println("libmpv from $jar")
+                project.copy {
+                    from(jar)
+                    into(outputDirectory)
+                }
+            }
+            return@doLast
+        }
+
         val filesToDownload = listOf(
             Triple(
                 "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-arm64-v8a.jar",
                 "86f2c8faeb66af1878b3a16f67831cb3",
                 layout.buildDirectory.file("v1.1.11/full-arm64-v8a.jar").get().asFile,
             ),
+            // libmpv 0.42 with FFmpeg 9.1 and the spdif muxer that audio
+            // passthrough needs, built for Chudder (the stock build has no
+            // spdif muxer, and passthrough hung every film).
             Triple(
-                "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-armeabi-v7a.jar",
-                "93542d40e44f3afad3aa773674e8eaa5",
-                layout.buildDirectory.file("v1.1.11/full-armeabi-v7a.jar").get().asFile,
+                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.1/full-armeabi-v7a.jar",
+                "28761d9b8c7db24a50c4c7aefaa3c35d",
+                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.1/full-armeabi-v7a.jar").get().asFile,
             ),
             Triple(
                 "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-x86_64.jar",
