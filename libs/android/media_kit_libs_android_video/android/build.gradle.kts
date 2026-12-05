@@ -96,18 +96,22 @@ val downloadDependencies by tasks.registering {
         }
 
         val filesToDownload = listOf(
-            Triple(
-                "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-arm64-v8a.jar",
-                "86f2c8faeb66af1878b3a16f67831cb3",
-                layout.buildDirectory.file("v1.1.11/full-arm64-v8a.jar").get().asFile,
-            ),
             // libmpv 0.42 with FFmpeg 9.1 and the spdif muxer that audio
             // passthrough needs, built for Chudder (the stock build has no
-            // spdif muxer, and passthrough hung every film).
+            // spdif muxer, and passthrough hung every film). r2 sizes a
+            // decoder's padded buffer as the picture it holds: with
+            // hwdec=mediacodec the padding was stretched into view as green
+            // bars. The first armeabi-v7a jar stays in the release for the
+            // commits that pin it.
             Triple(
-                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.1/full-armeabi-v7a.jar",
-                "28761d9b8c7db24a50c4c7aefaa3c35d",
-                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.1/full-armeabi-v7a.jar").get().asFile,
+                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.1/full-arm64-v8a.jar",
+                "61bc593e3cd44ef8a29cabc7ce7f5862",
+                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.1/r2/full-arm64-v8a.jar").get().asFile,
+            ),
+            Triple(
+                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.1/full-armeabi-v7a-r2.jar",
+                "3a05392f092c38adb5a28c4bbc0e0f60",
+                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.1/r2/full-armeabi-v7a.jar").get().asFile,
             ),
             Triple(
                 "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-x86_64.jar",
