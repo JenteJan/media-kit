@@ -64,21 +64,21 @@ endfunction()
 find_program(SEVENZ_EXECUTABLE NAMES 7z 7za)
 
 # Select the libmpv SDK for the target architecture.
-set(LIBMPV_RELEASE "20261123")
-set(LIBMPV_BUILD_DATE "20261123")
+set(LIBMPV_RELEASE "20261207")
+set(LIBMPV_BUILD_DATE "20261207")
 set(LIBMPV_REVISION_SHORT "b0841e8c4d")
 
 if("${FLUTTER_TARGET_PLATFORM}" STREQUAL "windows-x64")
   set(LIBMPV_ARCH "x86_64")
   set(
     LIBMPV_SHA256
-    "437191bc801cd6f9f87c24e79a7f4afd117d07f609d196184a031634bcc1dcd3"
+    "599f82aaf1ba55a5fe9eeb6ab58c8e7f89ce3ec711953d17f3735629fe220c70"
   )
 elseif("${FLUTTER_TARGET_PLATFORM}" STREQUAL "windows-arm64")
   set(LIBMPV_ARCH "aarch64")
   set(
     LIBMPV_SHA256
-    "872992724225bc772353546acdc5ff0194f9d9013feb8b1960a7b7c76bbed738"
+    "7e810faa8c2ce417be749ca07d7bbcd95f30302d0f419fc4ac092566d6d7dcaf"
   )
 else()
   message(
@@ -94,7 +94,7 @@ set(
 )
 set(
   LIBMPV_URL
-  "https://github.com/media-kit/libmpv-win32-video-cmake/releases/download/${LIBMPV_RELEASE}/${LIBMPV}"
+  "https://github.com/JenteJan/libmpv-win32-video-cmake/releases/download/${LIBMPV_RELEASE}/${LIBMPV}"
 )
 
 set(LIBMPV_ARCHIVE "${CMAKE_BINARY_DIR}/${LIBMPV}")
