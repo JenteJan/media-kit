@@ -101,17 +101,20 @@ val downloadDependencies by tasks.registering {
             // spdif muxer, and passthrough hung every film). r2 sizes a
             // decoder's padded buffer as the picture it holds: with
             // hwdec=mediacodec the padding was stretched into view as green
-            // bars. The first armeabi-v7a jar stays in the release for the
-            // commits that pin it.
+            // bars. Build 2 adds two mpv options, both off by default:
+            // --demuxer-cache-unselected-audio (switching audio tracks
+            // continues from the cache) and --vo-mediacodec-embed-timed
+            // (frames released on the display's vsync grid, so 24 fps keeps
+            // its 3:2 cadence on a 60 Hz screen).
             Triple(
-                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.1/full-arm64-v8a.jar",
-                "61bc593e3cd44ef8a29cabc7ce7f5862",
-                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.1/r2/full-arm64-v8a.jar").get().asFile,
+                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.2/full-arm64-v8a.jar",
+                "32dfd74bbd07dcd021525220f0c5e2ba",
+                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.2/full-arm64-v8a.jar").get().asFile,
             ),
             Triple(
-                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.1/full-armeabi-v7a-r2.jar",
-                "3a05392f092c38adb5a28c4bbc0e0f60",
-                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.1/r2/full-armeabi-v7a.jar").get().asFile,
+                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.2/full-armeabi-v7a.jar",
+                "d37491de4380c261c8fb30eafde1a4f0",
+                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.2/full-armeabi-v7a.jar").get().asFile,
             ),
             Triple(
                 "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-x86_64.jar",
