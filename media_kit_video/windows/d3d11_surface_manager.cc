@@ -81,3 +81,46 @@ void D3D11SurfaceManager::WaitForWrites() {
   }
   Check(device_->GetDeviceRemovedReason(), "D3D11 frame completion");
 }
+
+namespace {
+// Surfaces kept back beyond the one about to be drawn into.
+constexpr size_t kSpareSurfaces = 1;
+}  // namespace
+
+D3D11SurfacePool::D3D11SurfacePool(const D3D11SurfaceManager* manager,
+                                   int width,
+                                   int height,
+                                   DXGI_FORMAT format)
+    : manager_(manager), width_(width), height_(height), format_(format) {}
+
+std::shared_ptr<D3D11SurfaceManager::Surface> D3D11SurfacePool::Acquire() {
+  std::unique_ptr<Surface> surface;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!free_.empty() &&
+        (!free_.front()->shown || free_.size() > kSpareSurfaces)) {
+      surface = std::move(free_.front());
+      free_.pop_front();
+    }
+  }
+  if (surface) {
+    surface->shown = false;
+  } else {
+    surface = std::make_unique<Surface>(
+        *manager_->CreateSurface(width_, height_, format_));
+  }
+  std::weak_ptr<D3D11SurfacePool> pool = weak_from_this();
+  return std::shared_ptr<Surface>(surface.release(), [pool](Surface* surface) {
+    std::unique_ptr<Surface> owned(surface);
+    if (auto alive = pool.lock())
+      alive->Return(std::move(owned));
+  });
+}
+
+void D3D11SurfacePool::Return(std::unique_ptr<Surface> surface) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (surface->shown)
+    free_.push_back(std::move(surface));
+  else
+    free_.push_front(std::move(surface));
+}

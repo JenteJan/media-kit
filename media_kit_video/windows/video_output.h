@@ -146,6 +146,9 @@ class VideoOutput {
   bool render_queued_ = false;  // Protected by notification_mutex_.
   std::atomic<bool> destroyed_{false};
   std::unique_ptr<D3D11SurfaceManager> surface_manager_;
+  // Frame surfaces of the current texture's size and format; rendering
+  // worker only. Replaced by |Resize|.
+  std::shared_ptr<D3D11SurfacePool> surface_pool_;
   // The current frame must be drawn even without a new one from mpv.
   bool redraw_ = true;
   // HDR state; rendering worker only.

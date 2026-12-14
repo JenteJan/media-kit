@@ -224,6 +224,7 @@ void VideoOutput::CleanUp() {
     render_context_ = nullptr;
   }
   RetireTexture();
+  surface_pool_.reset();
   surface_manager_.reset();
 }
 
@@ -280,12 +281,9 @@ void VideoOutput::Render() {
     return;
   const auto& frame = texture_->frame;
   if (surface_manager_) {
-    const auto format = frame->hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT
-                                   : DXGI_FORMAT_B8G8R8A8_UNORM;
     auto target = std::move(frame->first_target);
     if (!target)
-      target = surface_manager_->CreateSurface(frame->size.width,
-                                               frame->size.height, format);
+      target = surface_pool_->Acquire();
     auto* render_target = target->texture.Get();
     if (frame->hdr) {
       if (!hdr_source_ || hdr_source_size_.width != frame->size.width ||
@@ -402,15 +400,19 @@ void VideoOutput::Resize(
     if (next->id < 0)
       throw std::runtime_error("Flutter texture registration failed");
   };
+  // Frame surfaces of the new size and format. Those of the old are not
+  // drawn into again; the ones Flutter still holds are freed when it lets
+  // them go.
+  std::shared_ptr<D3D11SurfacePool> pool;
   if (surface_manager_) {
+    pool = std::make_shared<D3D11SurfacePool>(
+        surface_manager_.get(), frame->size.width, frame->size.height,
+        frame->hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT
+                   : DXGI_FORMAT_B8G8R8A8_UNORM);
     // Allocate the new surface before replacing the current registration.
-    frame->first_target =
-        first_target && !frame->hdr
-            ? std::move(first_target)
-            : surface_manager_->CreateSurface(
-                  frame->size.width, frame->size.height,
-                  frame->hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT
-                             : DXGI_FORMAT_B8G8R8A8_UNORM);
+    frame->first_target = first_target && !frame->hdr
+                              ? std::move(first_target)
+                              : pool->Acquire();
     auto& descriptor = frame->gpu_descriptor;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.width = descriptor.visible_width = frame->size.width;
@@ -426,6 +428,7 @@ void VideoOutput::Resize(
               frame->imported = std::atomic_load(&frame->latest);
               if (!frame->imported)
                 return nullptr;
+              frame->imported->shown = true;
               frame->gpu_descriptor.handle = frame->imported->handle;
               return &frame->gpu_descriptor;
             }));
@@ -454,6 +457,7 @@ void VideoOutput::Resize(
   // The new callback owns its resources before Flutter can call it.
   RetireTexture();
   texture_ = std::move(next);
+  surface_pool_ = std::move(pool);
   texture_update_callback_(texture_->id, required_width, required_height);
 }
 std::optional<media_kit::VideoFrameSize> VideoOutput::GetVideoSize() {
