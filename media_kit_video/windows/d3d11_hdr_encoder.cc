@@ -39,9 +39,16 @@ float3 FromLinear(float3 l) {
   return sign(l) * lerp(low, high, step(0.0031308, a));
 }
 
+// Light that is not a number (NaN, +-infinity) draws black: mpv's gpu
+// renderer can leave such pixels in its half-float output, and the curve
+// above carries them on. Tested on the bits: the compiler may fold isnan().
+float3 Finite(float3 l) {
+  return (asuint(l) & 0x7f800000) != 0x7f800000 ? l : 0.0;
+}
+
 float4 ps(float4 position : SV_Position) : SV_Target {
   float4 c = source.Load(int3(position.xy, 0));
-  return float4(FromLinear(c.rgb * scale), 1.0);
+  return float4(FromLinear(Finite(c.rgb) * scale), 1.0);
 }
 )";
 
