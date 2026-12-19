@@ -244,4 +244,29 @@ void main() {
       expect(attempts, 2);
     },
   );
+
+  test('Create carries the renderer, gpu unless asked', () async {
+    expect(configuration.renderer, 'gpu');
+    expect(configuration.copyWith(hwdec: 'no').renderer, 'gpu');
+    for (final renderer in ['gpu', 'gpu-next']) {
+      final player = Player();
+      final handle = await player.handle;
+      Object? sent;
+      mock((call) async {
+        if (call.method.endsWith('.Create')) {
+          sent = (call.arguments as Map)['configuration']['renderer'];
+          await resize(handle, size: 10);
+        }
+        return null;
+      });
+      await NativeVideoController.create(
+        player,
+        renderer == 'gpu'
+            ? configuration
+            : configuration.copyWith(renderer: renderer),
+      );
+      expect(sent, renderer);
+      await player.dispose();
+    }
+  });
 }

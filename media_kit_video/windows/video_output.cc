@@ -28,6 +28,14 @@ constexpr float kMpvReferenceWhiteNits = 203.0f;
 // highlights still read as highlights instead of flattening into SDR.
 constexpr float kMinHighlightHeadroom = 2.0f;
 
+// MPV_RENDER_PARAM_RENDERER (char*) from libmpv client API 2.7; by number, as
+// the plugin may build against older headers. Since 2.7 libmpv picks
+// gpu-next when this is absent; older libmpv ignores it and draws with gpu.
+constexpr auto kRenderParamRenderer = static_cast<mpv_render_param_type>(23);
+constexpr unsigned long kRendererSelectionApiVersion = MPV_MAKE_VERSION(2, 7);
+constexpr char kRendererGpu[] = "gpu";
+constexpr char kRendererGpuNext[] = "gpu-next";
+
 bool EngineSupportsHdr() {
   HMODULE engine = ::GetModuleHandleW(L"flutter_windows.dll");
   if (engine == nullptr) {
@@ -144,6 +152,7 @@ VideoOutput::VideoOutput(int64_t handle,
       mpv_set_option_string(handle_, "video-sync", "audio");
       mpv_set_option_string(handle_, "video-timing-offset", "0");
       std::shared_ptr<D3D11SurfaceManager::Surface> first_target;
+      std::string renderer = "sw";
       if (configuration.enable_hardware_acceleration) {
         try {
           surface_manager_ = std::make_unique<D3D11SurfaceManager>(adapter);
@@ -152,15 +161,7 @@ VideoOutput::VideoOutput(int64_t handle,
                   .value_or(media_kit::VideoFrameSize{1, 1});
           first_target =
               surface_manager_->CreateSurface(size.width, size.height);
-          mpv_d3d11_init_params init{surface_manager_->device()};
-          mpv_render_param params[] = {
-              {MPV_RENDER_PARAM_API_TYPE, MPV_RENDER_API_TYPE_D3D11},
-              {MPV_RENDER_PARAM_D3D11_INIT_PARAMS, &init},
-              {MPV_RENDER_PARAM_INVALID, nullptr}};
-          const auto error =
-              mpv_render_context_create(&render_context_, handle_, params);
-          if (error < 0)
-            throw std::runtime_error(mpv_error_string(error));
+          renderer = CreateD3D11RenderContext(configuration.renderer);
         } catch (const std::exception& error) {
           std::cerr << "media_kit: D3D11 fallback: " << error.what()
                     << std::endl;
@@ -188,8 +189,12 @@ VideoOutput::VideoOutput(int64_t handle,
             static_cast<VideoOutput*>(context)->NotifyRender();
           },
           this);
+      // For the app's diagnostics: "gpu", "gpu-next" or "sw".
+      mpv_set_property_string(handle_, "user-data/media-kit/renderer",
+                              renderer.c_str());
       std::cout << "media_kit: VideoOutput: Using "
-                << (software_ ? "S/W" : "D3D11") << " rendering." << std::endl;
+                << (software_ ? "S/W" : "D3D11") << " rendering (" << renderer
+                << " renderer)." << std::endl;
     } catch (...) {
       CleanUp();
       throw;
@@ -197,6 +202,49 @@ VideoOutput::VideoOutput(int64_t handle,
   });
   // Wait for initialization. Report any error to the caller.
   future.get();
+}
+
+std::string VideoOutput::CreateD3D11RenderContext(
+    const std::string& requested) {
+  mpv_d3d11_init_params init{surface_manager_->device()};
+  // |renderer| null: leave the choice to libmpv.
+  const auto create = [&](const char* renderer) {
+    mpv_render_param params[] = {
+        {MPV_RENDER_PARAM_API_TYPE, MPV_RENDER_API_TYPE_D3D11},
+        {MPV_RENDER_PARAM_D3D11_INIT_PARAMS, &init},
+        {renderer ? kRenderParamRenderer : MPV_RENDER_PARAM_INVALID,
+         const_cast<char*>(renderer)},
+        {MPV_RENDER_PARAM_INVALID, nullptr}};
+    return mpv_render_context_create(&render_context_, handle_, params);
+  };
+  if (mpv_client_api_version() < kRendererSelectionApiVersion) {
+    if (requested != kRendererGpu) {
+      std::cout << "media_kit: VideoOutput: renderer " << requested
+                << " needs libmpv client API 2.7; using gpu" << std::endl;
+    }
+    const auto error = create(nullptr);
+    if (error < 0)
+      throw std::runtime_error(mpv_error_string(error));
+    return kRendererGpu;
+  }
+  std::string renderer = kRendererGpu;
+  if (requested == kRendererGpuNext) {
+    renderer = kRendererGpuNext;
+  } else if (requested != kRendererGpu) {
+    std::cerr << "media_kit: VideoOutput: unknown renderer " << requested
+              << "; using gpu" << std::endl;
+  }
+  auto error = create(renderer.c_str());
+  if (error < 0 && renderer == kRendererGpuNext) {
+    std::cerr << "media_kit: VideoOutput: gpu-next renderer failed: "
+              << mpv_error_string(error) << "; falling back to gpu"
+              << std::endl;
+    renderer = kRendererGpu;
+    error = create(renderer.c_str());
+  }
+  if (error < 0)
+    throw std::runtime_error(mpv_error_string(error));
+  return renderer;
 }
 
 VideoOutput::~VideoOutput() {

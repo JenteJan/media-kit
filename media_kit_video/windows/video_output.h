@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include <client.h>
@@ -35,13 +36,18 @@ typedef struct _VideoOutputConfiguration {
   // Try D3D11 first when this flag is true. Fall back to software if setup fails.
   // The mpv hwdec option controls video decoding.
   bool enable_hardware_acceleration;
+  // mpv's renderer for D3D11 output, "gpu" or "gpu-next"; libmpv client API
+  // 2.7 and newer only. See |VideoOutput::CreateD3D11RenderContext|.
+  std::string renderer;
 
   _VideoOutputConfiguration(std::optional<int64_t> width = std::nullopt,
                             std::optional<int64_t> height = std::nullopt,
-                            bool enable_hardware_acceleration = true)
+                            bool enable_hardware_acceleration = true,
+                            std::string renderer = "gpu")
       : width(width),
         height(height),
-        enable_hardware_acceleration(enable_hardware_acceleration) {}
+        enable_hardware_acceleration(enable_hardware_acceleration),
+        renderer(std::move(renderer)) {}
 } VideoOutputConfiguration;
 
 class VideoOutput {
@@ -113,6 +119,12 @@ class VideoOutput {
 
   // |SetHdr| on the rendering worker.
   bool SwitchHdr(bool enabled, HWND window);
+
+  // Creates |render_context_| on |surface_manager_|'s device with the
+  // |requested| renderer where libmpv can select one (client API 2.7), else
+  // with the only one it has, "gpu". A "gpu-next" that fails to start falls
+  // back to "gpu". Returns the renderer drawing; throws if none starts.
+  std::string CreateD3D11RenderContext(const std::string& requested);
 
   void RetireTexture();
   void CleanUp();

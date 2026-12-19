@@ -130,6 +130,18 @@ class VideoControllerConfiguration {
   /// * [vo] != gpu : `false`
   final bool? androidAttachSurfaceAfterVideoParameters;
 
+  /// Windows: the mpv renderer that draws into the Direct3D 11 output,
+  /// `gpu` or `gpu-next`.
+  ///
+  /// Needs libmpv client API 2.7 or newer; older libmpv always draws with
+  /// `gpu`. If `gpu-next` cannot start on the device, the output falls back
+  /// to `gpu`. The renderer in use is in the mpv property
+  /// `user-data/media-kit/renderer`. Ignored with software rendering and on
+  /// other platforms.
+  ///
+  /// Default: `gpu`
+  final String renderer;
+
   /// {@macro video_controller_configuration}
   const VideoControllerConfiguration({
     this.vo,
@@ -139,6 +151,7 @@ class VideoControllerConfiguration {
     this.scale = 1.0,
     this.enableHardwareAcceleration = true,
     this.androidAttachSurfaceAfterVideoParameters,
+    this.renderer = 'gpu',
   });
 
   /// Returns a copy of this class with the given fields replaced by the new values.
@@ -150,6 +163,7 @@ class VideoControllerConfiguration {
     int? height,
     bool? enableHardwareAcceleration,
     bool? androidAttachSurfaceAfterVideoParameters,
+    String? renderer,
   }) =>
       VideoControllerConfiguration(
         vo: vo ?? this.vo,
@@ -162,5 +176,6 @@ class VideoControllerConfiguration {
         androidAttachSurfaceAfterVideoParameters:
             androidAttachSurfaceAfterVideoParameters ??
                 this.androidAttachSurfaceAfterVideoParameters,
+        renderer: renderer ?? this.renderer,
       );
 }

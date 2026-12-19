@@ -203,6 +203,7 @@ class NativeVideoController extends PlatformVideoController {
         'width': configuration.width.toString(),
         'height': configuration.height.toString(),
         'enableHardwareAcceleration': configuration.enableHardwareAcceleration,
+        'renderer': configuration.renderer,
       },
     });
     _checkActive();

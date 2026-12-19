@@ -106,6 +106,12 @@ void MediaKitVideoPlugin::HandleMethodCall(
     }
     configuration_value.enable_hardware_acceleration =
         configuration_enable_hardware_acceleration;
+    // Absent from callers that predate the option: keep the default.
+    auto renderer = configuration.find(flutter::EncodableValue("renderer"));
+    if (renderer != configuration.end() &&
+        std::holds_alternative<std::string>(renderer->second)) {
+      configuration_value.renderer = std::get<std::string>(renderer->second);
+    }
 
     auto response =
         std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>>(
