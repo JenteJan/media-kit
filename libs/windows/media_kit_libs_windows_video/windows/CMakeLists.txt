@@ -64,21 +64,21 @@ endfunction()
 find_program(SEVENZ_EXECUTABLE NAMES 7z 7za)
 
 # Select the libmpv SDK for the target architecture.
-set(LIBMPV_RELEASE "20261207")
-set(LIBMPV_BUILD_DATE "20261207")
-set(LIBMPV_REVISION_SHORT "b0841e8c4d")
+set(LIBMPV_RELEASE "20261220")
+set(LIBMPV_BUILD_DATE "20261220")
+set(LIBMPV_REVISION_SHORT "ec87451370")
 
 if("${FLUTTER_TARGET_PLATFORM}" STREQUAL "windows-x64")
   set(LIBMPV_ARCH "x86_64")
   set(
     LIBMPV_SHA256
-    "599f82aaf1ba55a5fe9eeb6ab58c8e7f89ce3ec711953d17f3735629fe220c70"
+    "f9588ffbc21a3a8e1943f199bcbfbd23dd3bdb13cf9bf98f2429843ff2b48ef6"
   )
 elseif("${FLUTTER_TARGET_PLATFORM}" STREQUAL "windows-arm64")
   set(LIBMPV_ARCH "aarch64")
   set(
     LIBMPV_SHA256
-    "7e810faa8c2ce417be749ca07d7bbcd95f30302d0f419fc4ac092566d6d7dcaf"
+    "59bbaa7aee01356c1aa0a30896cd9fbcf52a1a92bc0afcb867fcf96dc0a8600f"
   )
 else()
   message(
