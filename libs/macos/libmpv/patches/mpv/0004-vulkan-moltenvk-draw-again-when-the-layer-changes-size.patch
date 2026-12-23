@@ -1,0 +1,183 @@
+From 17f2a08762f8ed79fd392c42098507dc7630f29e Mon Sep 17 00:00:00 2001
+From: chudder-hdr <none@localhost>
+Date: Wed, 23 Dec 2026 17:15:15 +0100
+Subject: [PATCH] vulkan/moltenvk: draw again when the layer changes size,
+ commit what changes on it
+
+---
+ video/out/vulkan/context_moltenvk.m | 110 +++++++++++++++++++++++-----
+ 1 file changed, 91 insertions(+), 19 deletions(-)
+
+diff --git a/video/out/vulkan/context_moltenvk.m b/video/out/vulkan/context_moltenvk.m
+index 6d18a7c453..78a8ead8f4 100644
+--- a/video/out/vulkan/context_moltenvk.m
++++ b/video/out/vulkan/context_moltenvk.m
+@@ -18,8 +18,8 @@
+ // Vulkan (MoltenVK) into a CAMetalLayer owned by the embedding application,
+ // passed as --wid. mpv creates no window, view or layer of its own: the host
+ // places, scales and shows the layer, and sets its size in pixels through
+-// bounds and contentsScale (the swapchain follows bounds * contentsScale,
+-// read on every VO iteration). Scaling the layer on screen should be done with
++// bounds and contentsScale (the swapchain follows bounds * contentsScale: a
++// change wakes the VO, so a paused picture is drawn again too). Scaling the layer on screen should be done with
+ // its transform, which leaves the swapchain untouched.
+ 
+ #import <QuartzCore/CAMetalLayer.h>
+@@ -31,10 +31,60 @@
+ #include "context.h"
+ #include "utils.h"
+ 
++// Hears of the host changing the layer's size, on whatever thread it does so.
++@interface MPMoltenVKLayerWatch : NSObject
++{
++    struct vo *_vo;
++    CAMetalLayer *_layer;
++}
++- (instancetype)initWithLayer:(CAMetalLayer *)layer vo:(struct vo *)vo;
++- (void)stop;
++@end
++
++@implementation MPMoltenVKLayerWatch
++- (instancetype)initWithLayer:(CAMetalLayer *)layer vo:(struct vo *)vo
++{
++    if (self = [super init]) {
++        _vo = vo;
++        _layer = [layer retain];
++        [_layer addObserver:self forKeyPath:@"bounds" options:0 context:NULL];
++        [_layer addObserver:self forKeyPath:@"contentsScale" options:0 context:NULL];
++    }
++    return self;
++}
++
++- (void)observeValueForKeyPath:(NSString *)keyPath
++                      ofObject:(id)object
++                        change:(NSDictionary *)change
++                       context:(void *)context
++{
++    @synchronized (self) {
++        if (_vo)
++            vo_wakeup(_vo);
++    }
++}
++
++- (void)stop
++{
++    @synchronized (self) {
++        _vo = NULL;
++    }
++    [_layer removeObserver:self forKeyPath:@"bounds"];
++    [_layer removeObserver:self forKeyPath:@"contentsScale"];
++    [_layer release];
++    _layer = nil;
++}
++@end
++
+ struct priv {
+     struct mpvk_ctx vk;
+     CAMetalLayer *layer;
++    MPMoltenVKLayerWatch *watch;
+     int w, h;
++    // The layer's state as last committed (see commit_layer_state).
++    bool edr;
++    CGColorSpaceRef colorspace;
++    CAEDRMetadata *metadata;
+ };
+ 
+ static bool layer_size(struct priv *p, int *w, int *h)
+@@ -46,32 +96,53 @@ static bool layer_size(struct priv *p, int *w, int *h)
+     return *w > 0 && *h > 0;
+ }
+ 
+-// MoltenVK puts HDR10 metadata (vkSetHdrMetadataEXT) on the layer as
+-// EDRMetadata and never takes it off: a swapchain made again for SDR turns
+-// extended dynamic range off but leaves the last film's metadata on the layer.
+-// Taken off here, on the VO thread MoltenVK sets both from, once the layer no
+-// longer wants EDR.
+-static void clear_stale_edr_metadata(struct ra_ctx *ctx)
++// MoltenVK sets the layer's colour space, extended dynamic range and HDR10
++// metadata from the VO thread. That thread has no run loop to commit an
++// implicit transaction, so the window server may never hear of them and keeps
++// showing the film as before (mpv's own layer had the same, see #18445): what
++// changed is committed here.
++//
++// MoltenVK also never takes the metadata off: a swapchain made again for SDR
++// turns extended dynamic range off but leaves the last film's metadata on the
++// layer. Taken off once the layer no longer wants EDR.
++static void commit_layer_state(struct ra_ctx *ctx)
+ {
+     struct priv *p = ctx->priv;
+     @autoreleasepool {
+-        if (!p->layer.wantsExtendedDynamicRangeContent && p->layer.EDRMetadata) {
+-            // An explicit transaction: this thread has no run loop to
+-            // commit an implicit one.
+-            [CATransaction begin];
+-            [CATransaction setDisableActions:YES];
++        bool edr = p->layer.wantsExtendedDynamicRangeContent;
++        if (!edr && p->layer.EDRMetadata)
+             p->layer.EDRMetadata = nil;
+-            [CATransaction commit];
+-            MP_VERBOSE(ctx, "EDR off: HDR metadata taken off the layer\n");
+-        }
++        CGColorSpaceRef colorspace = p->layer.colorspace;
++        CAEDRMetadata *metadata = p->layer.EDRMetadata;
++        if (edr == p->edr && metadata == p->metadata &&
++            (colorspace == p->colorspace ||
++             (colorspace && p->colorspace && CFEqual(colorspace, p->colorspace))))
++            return;
++        CGColorSpaceRetain(colorspace);
++        CGColorSpaceRelease(p->colorspace);
++        p->colorspace = colorspace;
++        [metadata retain];
++        [p->metadata release];
++        p->metadata = metadata;
++        p->edr = edr;
++        [CATransaction flush];
++        MP_VERBOSE(ctx, "layer committed: EDR %s, HDR metadata %s\n",
++                   edr ? "on" : "off", metadata ? "set" : "none");
+     }
+ }
+ 
+ static void moltenvk_uninit(struct ra_ctx *ctx)
+ {
+     struct priv *p = ctx->priv;
++    [p->watch stop];
++    [p->watch release];
++    p->watch = nil;
+     ra_vk_ctx_uninit(ctx);
+     mpvk_uninit(&p->vk);
++    CGColorSpaceRelease(p->colorspace);
++    p->colorspace = NULL;
++    [p->metadata release];
++    p->metadata = nil;
+     [p->layer release];
+     p->layer = nil;
+ }
+@@ -114,6 +185,7 @@ static bool moltenvk_init(struct ra_ctx *ctx)
+     if (!ra_vk_ctx_init(ctx, vk, params, VK_PRESENT_MODE_FIFO_KHR))
+         goto fail;
+ 
++    p->watch = [[MPMoltenVKLayerWatch alloc] initWithLayer:p->layer vo:ctx->vo];
+     return true;
+ fail:
+     moltenvk_uninit(ctx);
+@@ -143,14 +215,14 @@ static int moltenvk_control(struct ra_ctx *ctx, int *events, int request, void *
+ {
+     struct priv *p = ctx->priv;
+     int w, h;
+-    // The host changes the layer's size from its own thread; picked up on the
+-    // VO's next iteration (VOCTRL_CHECK_EVENTS comes on every one).
++    // The host changes the layer's size from its own thread, which wakes the
++    // VO; picked up here (VOCTRL_CHECK_EVENTS comes on every iteration).
+     if (layer_size(p, &w, &h) && (w != p->w || h != p->h)) {
+         if (!resize(ctx, false))
+             return VO_ERROR;
+         *events |= VO_EVENT_RESIZE | VO_EVENT_EXPOSE;
+     }
+-    clear_stale_edr_metadata(ctx);
++    commit_layer_state(ctx);
+     return VO_NOTIMPL;
+ }
+ 
+-- 
+2.54.0 (Apple Git-157)
+

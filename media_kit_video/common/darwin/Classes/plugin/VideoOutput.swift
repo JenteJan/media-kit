@@ -1,6 +1,10 @@
 import CoreGraphics
 import Foundation
 
+#if SWIFT_PACKAGE
+  import Mpv
+#endif
+
 #if canImport(Flutter)
   import Flutter
 #elseif canImport(FlutterMacOS)
@@ -29,6 +33,7 @@ public class VideoOutput: NSObject {
 
   private let handle: OpaquePointer
   private let enableHardwareAcceleration: Bool
+  private let renderer: String
   private let registry: FlutterTextureRegistry
   private let textureUpdateCallback: TextureUpdateCallback
   private let worker: Worker = .init()
@@ -54,6 +59,7 @@ public class VideoOutput: NSObject {
     width = configuration.width
     height = configuration.height
     enableHardwareAcceleration = configuration.enableHardwareAcceleration
+    renderer = configuration.renderer
     self.registry = registry
     self.textureUpdateCallback = textureUpdateCallback
 
@@ -112,8 +118,20 @@ public class VideoOutput: NSObject {
     }
 
     if enableHardwareAcceleration {
-      texture = SafeResizableTexture(
-        TextureHW(
+      #if os(macOS)
+        let hardwareTexture = TextureHW(
+          handle: handle,
+          renderer: renderer,
+          // Use `weak self` to prevent memory leaks
+          updateCallback: { [weak self]() in
+            guard let that = self else {
+              return
+            }
+            that.updateCallback()
+          }
+        )
+      #else
+        let hardwareTexture = TextureHW(
           handle: handle,
           // Use `weak self` to prevent memory leaks
           updateCallback: { [weak self]() in
@@ -123,8 +141,11 @@ public class VideoOutput: NSObject {
             that.updateCallback()
           }
         )
-      )
+      #endif
+      texture = SafeResizableTexture(hardwareTexture)
     } else {
+      // For the app's diagnostics, as the hardware path reports its renderer.
+      mpv_set_property_string(handle, "user-data/media-kit/renderer", "sw")
       texture = SafeResizableTexture(
         TextureSW(
           handle: handle,

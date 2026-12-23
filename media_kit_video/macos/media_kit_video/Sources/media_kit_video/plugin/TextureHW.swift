@@ -6,10 +6,20 @@ import OpenGL.GL3
   import Mpv
 #endif
 
+// MPV_RENDER_PARAM_RENDERER (char*) from libmpv client API 2.7; by number, as
+// the plugin may build against older headers. Since 2.7 libmpv picks gpu-next
+// when this is absent; older libmpv ignores it and draws with gpu.
+private let kRenderParamRenderer = mpv_render_param_type(rawValue: 23)
+// MPV_MAKE_VERSION(2, 7); the macro is not visible to Swift.
+private let kRendererSelectionApiVersion: UInt = (2 << 16) | 7
+private let kRendererGpu = "gpu"
+private let kRendererGpuNext = "gpu-next"
+
 class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
   typealias UpdateCallback = () -> Void
 
   private let handle: OpaquePointer
+  private let requestedRenderer: String
   private let updateCallback: UpdateCallback
   private let pixelFormat: CGLPixelFormatObj
   private let context: CGLContextObj
@@ -23,9 +33,11 @@ class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
 
   init(
     handle: OpaquePointer,
+    renderer: String = "gpu",
     updateCallback: @escaping UpdateCallback
   ) {
     self.handle = handle
+    self.requestedRenderer = renderer
     self.updateCallback = updateCallback
     self.pixelFormat = OpenGLHelpers.createPixelFormat()
     self.context = OpenGLHelpers.createContext(pixelFormat)
@@ -76,23 +88,66 @@ class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
       get_proc_address_ctx: nil
     )
 
-    var params: [mpv_render_param] = withUnsafeMutableBytes(of: &procAddress) {
-      procAddress in
-      return [
-        mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: api),
-        mpv_render_param(
-          type: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
-          data: procAddress.baseAddress.map {
-            UnsafeMutableRawPointer($0)
-          }
-        ),
-        mpv_render_param(),
-      ]
+    // |renderer| nil: leave the choice to libmpv.
+    func create(_ renderer: String?) -> CInt {
+      return withUnsafeMutableBytes(of: &procAddress) { procAddress in
+        let initParams = procAddress.baseAddress.map {
+          UnsafeMutableRawPointer($0)
+        }
+        func createWith(_ rendererName: UnsafePointer<CChar>?) -> CInt {
+          var params: [mpv_render_param] = [
+            mpv_render_param(type: MPV_RENDER_PARAM_API_TYPE, data: api),
+            mpv_render_param(
+              type: MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
+              data: initParams
+            ),
+            mpv_render_param(
+              type: rendererName != nil
+                ? kRenderParamRenderer : MPV_RENDER_PARAM_INVALID,
+              data: rendererName.map { UnsafeMutableRawPointer(mutating: $0) }
+            ),
+            mpv_render_param(),
+          ]
+          return mpv_render_context_create(&renderContext, handle, &params)
+        }
+        guard let renderer = renderer else {
+          return createWith(nil)
+        }
+        return renderer.withCString { createWith($0) }
+      }
     }
 
-    MPVHelpers.checkError(
-      mpv_render_context_create(&renderContext, handle, &params)
-    )
+    var renderer = kRendererGpu
+    var error: CInt
+    if mpv_client_api_version() < kRendererSelectionApiVersion {
+      if requestedRenderer != kRendererGpu {
+        NSLog(
+          "media_kit: VideoOutput: renderer \(requestedRenderer) needs libmpv client API 2.7; using gpu"
+        )
+      }
+      error = create(nil)
+    } else {
+      if requestedRenderer == kRendererGpuNext {
+        renderer = kRendererGpuNext
+      } else if requestedRenderer != kRendererGpu {
+        NSLog(
+          "media_kit: VideoOutput: unknown renderer \(requestedRenderer); using gpu"
+        )
+      }
+      error = create(renderer)
+      if error < 0 && renderer == kRendererGpuNext {
+        NSLog(
+          "media_kit: VideoOutput: gpu-next renderer failed: \(String(cString: mpv_error_string(error))); falling back to gpu"
+        )
+        renderer = kRendererGpu
+        error = create(renderer)
+      }
+    }
+    MPVHelpers.checkError(error)
+
+    // For the app's diagnostics: "gpu" or "gpu-next".
+    mpv_set_property_string(handle, "user-data/media-kit/renderer", renderer)
+    NSLog("media_kit: VideoOutput: Using OpenGL rendering (\(renderer) renderer).")
 
     mpv_render_context_set_update_callback(
       renderContext,
