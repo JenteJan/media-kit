@@ -32,4 +32,5 @@ jobs:
           clang -o smoke libs/macos/libmpv/test/smoke.c -F "$frameworks" \
             -framework Mpv -Wl,-rpath,"$PWD/$frameworks"
           file smoke
-          ./smoke libs/macos/libmpv/test/clips/*.mkv https://github.com/mpv-player/mpv/raw/master/etc/mpv-icon-8bit-64x64.png
+          ./smoke 48 libs/macos/libmpv/test/clips/*.mkv
+          ./smoke 1 https://github.com/mpv-player/mpv/raw/master/etc/mpv-icon-8bit-64x64.png
