@@ -1,0 +1,320 @@
+From e105bd16a891d23b1dbdda5081ea8ba94fffd352 Mon Sep 17 00:00:00 2001
+From: chudder-hdr <none@localhost>
+Date: Sun, 20 Dec 2026 14:00:54 +0100
+Subject: [PATCH 1/2] demux: cache unselected audio (Chudder audio-switch
+ patch)
+
+---
+ DOCS/man/options.rst |  15 +++++
+ demux/demux.c        | 130 ++++++++++++++++++++++++++++++++++++++-----
+ demux/demux.h        |   1 +
+ 3 files changed, 131 insertions(+), 15 deletions(-)
+
+diff --git a/DOCS/man/options.rst b/DOCS/man/options.rst
+index ead3121e13..bcafb37480 100644
+--- a/DOCS/man/options.rst
++++ b/DOCS/man/options.rst
+@@ -4390,6 +4390,21 @@ Demuxer
+     same, even if you seek back within the cache. This is because the back
+     buffer is only reduced when new data is read.
+ 
++``--demuxer-cache-unselected-audio=<yes|no>``
++    Keep the packets of audio tracks that are not selected in the demuxer
++    cache too (default: no). Switching to such a track then continues from the
++    cached packets instead of a refresh seek, which drops the demuxer cache and
++    reads the file again from shortly before the current position. Over a
++    network that refresh seek costs at least one request round trip of
++    silence; from the cache the switch is as quick as with a local file.
++
++    The unselected packets count as back buffer (see
++    ``--demuxer-max-back-bytes``) and are pruned like it, oldest first. This
++    has an effect only if the cache is seekable (see
++    ``--demuxer-seekable-cache``) and the back buffer is not disabled. The
++    track data is read either way for most formats, so it costs memory, not
++    bandwidth.
++
+ ``--demuxer-seekable-cache=<yes|no|auto>``
+     Debugging option to control whether seeking can use the demuxer cache
+     (default: auto). Normally you don't ever need to set this; the default
+diff --git a/demux/demux.c b/demux/demux.c
+index 296993b63f..475a5d6508 100644
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -109,6 +109,7 @@ const struct m_sub_options demux_conf = {
+         {"demuxer-max-back-bytes", OPT_BYTE_SIZE(max_bytes_bw),
+             M_RANGE(0, M_MAX_MEM_BYTES)},
+         {"demuxer-donate-buffer", OPT_BOOL(donate_fw)},
++        {"demuxer-cache-unselected-audio", OPT_BOOL(cache_unselected_audio)},
+         {"force-seekable", OPT_BOOL(force_seekable)},
+         {"cache-secs", OPT_DOUBLE(min_secs_cache), M_RANGE(0, DBL_MAX)},
+         {"access-references", OPT_BOOL(access_references)},
+@@ -214,6 +215,7 @@ struct demux_internal {
+     size_t max_bytes;
+     size_t max_bytes_bw;
+     bool seekable_cache;
++    bool cache_unselected_audio; // keep packets of unselected audio streams
+     bool using_network_cache_opts;
+     char *record_filename;
+ 
+@@ -401,6 +403,9 @@ struct demux_stream {
+ 
+     // demuxer state
+     bool selected;          // user wants packets from this stream
++    bool shadow;            // not selected, but packets are cached anyway
++                            // (no reader; they count as back buffer), so
++                            // selecting it can skip the refresh seek
+     bool eager;             // try to keep at least 1 packet queued
+                             // if false, this stream is disabled, or passively
+                             // read (like subtitles)
+@@ -896,11 +901,46 @@ static void wakeup_ds(struct demux_stream *ds)
+     }
+ }
+ 
++// Recompute which unselected streams have their packets cached (ds->shadow).
++// A stream that stops being cached loses its packets. Returns whether the set
++// of streams the low level demuxer has to read changed.
++static bool update_shadow_state(struct demux_internal *in)
++{
++    bool changed = false;
++
++    for (int n = 0; n < in->num_streams; n++) {
++        struct demux_stream *ds = in->streams[n]->ds;
++
++        bool shadow = in->cache_unselected_audio && !ds->selected &&
++                      ds->type == STREAM_AUDIO && !ds->sh->absent &&
++                      !ds->sh->attached_picture;
++        if (ds->shadow == shadow)
++            continue;
++
++        ds->shadow = shadow;
++        changed = true;
++
++        if (!ds->selected && !ds->shadow) {
++            for (int i = 0; i < in->num_ranges; i++) {
++                struct demux_cached_range *range = in->ranges[i];
++                if (ds->index < range->num_streams) {
++                    clear_queue(range->streams[ds->index]);
++                    update_seek_ranges(range);
++                }
++            }
++        }
++    }
++
++    return changed;
++}
++
+ static void update_stream_eager_state(struct demux_internal *in)
+ {
+     bool any_av_streams = false;
+     bool any_streams = false;
+ 
++    update_shadow_state(in);
++
+     for (int n = 0; n < in->num_streams; n++) {
+         struct demux_stream *s = in->streams[n]->ds;
+ 
+@@ -960,7 +1000,7 @@ static void update_stream_selection_state(struct demux_internal *in,
+     for (int n = 0; n < in->num_ranges; n++) {
+         struct demux_cached_range *range = in->ranges[n];
+ 
+-        if (!ds->selected)
++        if (!ds->selected && !ds->shadow)
+             clear_queue(range->streams[ds->index]);
+ 
+         update_seek_ranges(range);
+@@ -2175,7 +2215,10 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+ 
+     struct demux_queue *queue = ds->queue;
+ 
+-    bool drop = !ds->selected || in->seeking || ds->sh->attached_picture;
++    // (Backward demuxing reads packet runs out of order; keep only what the
++    // reader needs then.)
++    bool drop = !(ds->selected || (ds->shadow && !in->back_demuxing)) ||
++                in->seeking || ds->sh->attached_picture;
+ 
+     if (!drop) {
+         // If libavformat splits packets, some packets will have pos unset, so
+@@ -2206,7 +2249,8 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+         return;
+     }
+ 
+-    record_packet(in, dp);
++    if (ds->selected)
++        record_packet(in, dp);
+ 
+     if (in->cache && in->d_user->opts->disk_cache && !dp->is_wrapped_avframe) {
+         int64_t pos = demux_cache_write(in->cache, dp);
+@@ -2226,7 +2270,9 @@ static void add_packet_locked(struct sh_stream *stream, demux_packet_t *dp)
+ 
+     // (keep in mind that even if the reader went out of data, the queue is not
+     // necessarily empty due to the backbuffer)
+-    if (!ds->reader_head && (!ds->skip_to_keyframe || dp->keyframe)) {
++    if (!ds->reader_head && !ds->shadow &&
++        (!ds->skip_to_keyframe || dp->keyframe))
++    {
+         ds->reader_head = dp;
+         ds->skip_to_keyframe = false;
+     }
+@@ -2343,7 +2389,7 @@ static bool read_packet(struct demux_internal *in)
+             read_more |= !ds->reader_head;
+             if (in->back_demuxing)
+                 read_more |= ds->back_restarting || ds->back_resuming;
+-        } else {
++        } else if (!ds->shadow) {
+             if (lazy_stream_needs_wait(ds)) {
+                 read_more = true;
+             } else {
+@@ -2672,6 +2718,14 @@ static void update_opts(struct demuxer *demuxer)
+         in->using_network_cache_opts = false;
+     }
+ 
++    // Unselected packets live in the back buffer, so they need one.
++    in->cache_unselected_audio = opts->cache_unselected_audio &&
++                                 in->seekable_cache && in->max_bytes_bw > 0;
++    if (update_shadow_state(in)) {
++        update_stream_eager_state(in);
++        in->tracks_switched = true;
++    }
++
+     if (in->seekable_cache && opts->disk_cache && !in->cache) {
+         in->cache = demux_cache_create(in->global, in->log);
+         if (!in->cache)
+@@ -3839,8 +3893,8 @@ static void switch_current_range(struct demux_internal *in,
+         for (int n = 0; n < in->num_streams; n++) {
+             struct demux_stream *ds = in->streams[n]->ds;
+             // This is needed to resume or join the range at all.
+-            if (ds->selected && !(ds->global_correct_dts ||
+-                                  ds->global_correct_pos))
++            if ((ds->selected || ds->shadow) && !(ds->global_correct_dts ||
++                                                  ds->global_correct_pos))
+             {
+                 MP_VERBOSE(in, "discarding unseekable range due to stream %d\n", n);
+                 clear_cached_range(in, old);
+@@ -4013,6 +4067,9 @@ static void execute_cache_seek(struct demux_internal *in,
+         struct demux_stream *ds = in->streams[n]->ds;
+         struct demux_queue *queue = range->streams[n];
+ 
++        if (ds->shadow)
++            continue; // cached, but nobody reads it
++
+         struct demux_packet *target = find_seek_target(queue, pts, flags);
+         ds->reader_head = target;
+         ds->skip_to_keyframe = !target;
+@@ -4045,7 +4102,7 @@ static void execute_cache_seek(struct demux_internal *in,
+         for (int n = 0; n < in->num_streams; n++) {
+             struct demux_stream *ds = in->streams[n]->ds;
+ 
+-            ds->refreshing = ds->selected;
++            ds->refreshing = ds->selected || ds->shadow;
+         }
+ 
+         MP_VERBOSE(in, "resuming demuxer to end of cached range\n");
+@@ -4284,6 +4341,44 @@ static void refresh_track(struct demux_internal *in, struct sh_stream *stream,
+     }
+ }
+ 
++// Let a stream whose packets were cached while it was unselected continue
++// from the cache instead of a refresh seek. The reader starts at the same
++// overlap a refresh seek would use; the player drops what is before ref_pts.
++// Returns false if the cache does not reach back far enough.
++static bool resume_from_shadow_packets(struct demux_internal *in,
++                                       struct demux_stream *ds, double ref_pts)
++{
++    struct demux_queue *queue = ds->queue;
++
++    if (ref_pts == MP_NOPTS_VALUE || in->back_demuxing || in->seeking ||
++        !queue->head)
++        return false;
++
++    double start_ts = ref_pts;
++    for (int n = 0; n < in->num_streams; n++) {
++        struct demux_stream *other = in->streams[n]->ds;
++        if (other != ds && other->selected &&
++            (other->type == STREAM_VIDEO || other->type == STREAM_AUDIO))
++            start_ts = MP_PTS_MIN(start_ts, other->base_ts);
++    }
++
++    struct demux_packet *target = find_seek_target(queue, start_ts - 1.0, 0);
++    if (!target)
++        return false;
++    double target_ts;
++    compute_keyframe_times(target, &target_ts, NULL);
++    if (target_ts == MP_NOPTS_VALUE || target_ts > start_ts)
++        return false;
++
++    ds->reader_head = target;
++    ds->skip_to_keyframe = false;
++    ds->base_ts = MP_PTS_OR_DEF(target->pts, target->dts);
++    update_seek_ranges(in->current_range);
++    MP_VERBOSE(in, "track %d continues from cached packet %f (no refresh "
++               "seek)\n", ds->index, target_ts);
++    return true;
++}
++
+ static bool select_track(struct demux_internal *in,
+                          struct sh_stream *stream,
+                          double ref_pts, bool selected)
+@@ -4292,11 +4387,15 @@ static bool select_track(struct demux_internal *in,
+     if (ds->selected == selected)
+         return false;
+     MP_VERBOSE(in, "%sselect track %d\n", selected ? "" : "de", stream->index);
++    bool was_shadow = ds->shadow && !ds->refreshing;
+     ds->selected = selected;
+     update_stream_selection_state(in, ds);
+     in->tracks_switched = true;
+-    if (ds->selected)
+-        refresh_track(in, stream, ref_pts);
++    if (ds->selected) {
++        double pts = MP_ADD_PTS(ref_pts, -in->ts_offset);
++        if (!(was_shadow && resume_from_shadow_packets(in, ds, pts)))
++            refresh_track(in, stream, ref_pts);
++    }
+     return true;
+ }
+ 
+@@ -4383,16 +4482,16 @@ void demuxer_refresh_track(struct demuxer *demuxer, struct sh_stream *stream,
+ }
+ 
+ // This is for demuxer implementations only. demuxer_select_track() sets the
+-// logical state, while this function returns the actual state (in case the
+-// demuxer attempts to cache even unselected packets for track switching - this
+-// will potentially be done in the future).
++// logical state, while this function returns the actual state (it's also true
++// for unselected streams whose packets are cached for track switching, see
++// --demuxer-cache-unselected-audio).
+ bool demux_stream_is_selected(struct sh_stream *stream)
+ {
+     if (!stream)
+         return false;
+     bool r = false;
+     mp_mutex_lock(&stream->ds->in->lock);
+-    r = stream->ds->selected;
++    r = stream->ds->selected || stream->ds->shadow;
+     mp_mutex_unlock(&stream->ds->in->lock);
+     return r;
+ }
+@@ -4622,7 +4721,8 @@ static void dump_cache(struct demux_internal *in, double start, double end)
+             struct demux_queue *q = r->streams[i];
+             struct demux_stream *ds = q->ds;
+ 
+-            ds->dump_pos = find_seek_target(q, pts, flags);
++            // (Packets of unselected streams have no sink in the dump.)
++            ds->dump_pos = ds->selected ? find_seek_target(q, pts, flags) : NULL;
+         }
+ 
+         // We need to reinterleave the separate streams somehow, which makes
+diff --git a/demux/demux.h b/demux/demux.h
+index 00e3f5ad15..398cad51ed 100644
+--- a/demux/demux.h
++++ b/demux/demux.h
+@@ -69,6 +69,7 @@ struct demux_opts {
+     int64_t max_bytes;
+     int64_t max_bytes_bw;
+     bool donate_fw;
++    bool cache_unselected_audio;
+     double min_secs;
+     double hyst_secs;
+     int64_t hyst_bytes;
+-- 
+2.54.0 (Apple Git-157)
+

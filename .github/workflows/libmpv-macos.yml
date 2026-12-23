@@ -1,0 +1,42 @@
+name: libmpv for macOS
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - libs/macos/libmpv/**
+      - libs/macos/media_kit_libs_macos_video/macos/Makefile
+      - .github/workflows/libmpv-macos.yml
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The library the package downloads
+        run: |
+          cd libs/macos/media_kit_libs_macos_video/macos
+          make
+          ls Frameworks
+      - name: Clips
+        run: |
+          brew install ffmpeg
+          source="testsrc2=size=1280x720:rate=24:duration=4"
+          ffmpeg -v error -f lavfi -i "$source" -c:v libx264 h264.mkv
+          ffmpeg -v error -f lavfi -i "$source" -pix_fmt yuv420p10le -c:v libx265 -x265-params log-level=error hevc10.mkv
+          ffmpeg -v error -f lavfi -i "$source" -pix_fmt yuv420p10le -c:v libsvtav1 av1.mkv
+      - name: Play them
+        run: |
+          frameworks=$(dirname "$(find libs/macos/media_kit_libs_macos_video/macos/Frameworks -name Mpv.framework -not -path '*/.symlinks/*' | head -1)")
+          clang -o smoke libs/macos/libmpv/test/smoke.c -F "$frameworks" \
+            -framework Mpv -Wl,-rpath,"$PWD/$frameworks"
+          file smoke
+          ./smoke h264.mkv hevc10.mkv av1.mkv https://github.com/mpv-player/mpv/raw/master/etc/mpv-icon-8bit-64x64.png

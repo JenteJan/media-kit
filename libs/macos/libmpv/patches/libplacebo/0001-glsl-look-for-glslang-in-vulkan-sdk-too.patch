@@ -1,0 +1,25 @@
+From 1a5d611c18f1412bd229d80df124fd653c44292d Mon Sep 17 00:00:00 2001
+From: chudder-hdr <none@localhost>
+Date: Sun, 20 Dec 2026 14:01:52 +0100
+Subject: [PATCH] glsl: look for glslang in vulkan-sdk too
+
+---
+ src/glsl/meson.build | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/glsl/meson.build b/src/glsl/meson.build
+index c9a85429..95aac1a5 100644
+--- a/src/glsl/meson.build
++++ b/src/glsl/meson.build
+@@ -59,7 +59,7 @@ elif not glslang_req.disabled()
+ 
+     # Glslang 15.0.0 moved some code around, add also linking to glslang, while
+     # this is not needed for older versions, it will still work.
+-    glslang_deps += cxx.find_library('glslang', required: required, static: static)
++    glslang_deps += cxx.find_library('glslang', required: required, static: static, dirs: vulkan_lib_dirs)
+ 
+     if static
+       glslang_deps += [
+-- 
+2.54.0 (Apple Git-157)
+

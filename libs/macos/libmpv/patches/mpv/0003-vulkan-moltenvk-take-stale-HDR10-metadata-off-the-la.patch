@@ -1,0 +1,61 @@
+From 7bbf8786f9e6f0ddf7a7f3b56b4e2fb060f5c04b Mon Sep 17 00:00:00 2001
+From: chudder-hdr <none@localhost>
+Date: Sun, 20 Dec 2026 17:10:58 +0100
+Subject: [PATCH] vulkan/moltenvk: take stale HDR10 metadata off the layer once
+ EDR is off
+
+---
+ video/out/vulkan/context_moltenvk.m | 23 +++++++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/video/out/vulkan/context_moltenvk.m b/video/out/vulkan/context_moltenvk.m
+index f9298a6805..6d18a7c453 100644
+--- a/video/out/vulkan/context_moltenvk.m
++++ b/video/out/vulkan/context_moltenvk.m
+@@ -23,6 +23,7 @@
+ // its transform, which leaves the swapchain untouched.
+ 
+ #import <QuartzCore/CAMetalLayer.h>
++#import <QuartzCore/CATransaction.h>
+ 
+ #include "video/out/gpu/context.h"
+ 
+@@ -45,6 +46,27 @@ static bool layer_size(struct priv *p, int *w, int *h)
+     return *w > 0 && *h > 0;
+ }
+ 
++// MoltenVK puts HDR10 metadata (vkSetHdrMetadataEXT) on the layer as
++// EDRMetadata and never takes it off: a swapchain made again for SDR turns
++// extended dynamic range off but leaves the last film's metadata on the layer.
++// Taken off here, on the VO thread MoltenVK sets both from, once the layer no
++// longer wants EDR.
++static void clear_stale_edr_metadata(struct ra_ctx *ctx)
++{
++    struct priv *p = ctx->priv;
++    @autoreleasepool {
++        if (!p->layer.wantsExtendedDynamicRangeContent && p->layer.EDRMetadata) {
++            // An explicit transaction: this thread has no run loop to
++            // commit an implicit one.
++            [CATransaction begin];
++            [CATransaction setDisableActions:YES];
++            p->layer.EDRMetadata = nil;
++            [CATransaction commit];
++            MP_VERBOSE(ctx, "EDR off: HDR metadata taken off the layer\n");
++        }
++    }
++}
++
+ static void moltenvk_uninit(struct ra_ctx *ctx)
+ {
+     struct priv *p = ctx->priv;
+@@ -128,6 +150,7 @@ static int moltenvk_control(struct ra_ctx *ctx, int *events, int request, void *
+             return VO_ERROR;
+         *events |= VO_EVENT_RESIZE | VO_EVENT_EXPOSE;
+     }
++    clear_stale_edr_metadata(ctx);
+     return VO_NOTIMPL;
+ }
+ 
+-- 
+2.54.0 (Apple Git-157)
+
