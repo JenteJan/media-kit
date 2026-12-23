@@ -105,26 +105,30 @@ val downloadDependencies by tasks.registering {
             // --demuxer-cache-unselected-audio (switching audio tracks
             // continues from the cache) and --vo-mediacodec-embed-timed
             // (frames released on the display's vsync grid, so 24 fps keeps
-            // its 3:2 cadence on a 60 Hz screen).
+            // its 3:2 cadence on a 60 Hz screen). Build 3 adds
+            // --android-surface-colorspace (vo=gpu tags its surface BT.2020 PQ or
+            // HLG, so the screen shows HDR; off by default), and is built for x86
+            // and x86_64 too. Patches and recipe: branch chudder-mpv-0.42 of
+            // JenteJan/libmpv-android-video-build.
             Triple(
-                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.2/full-arm64-v8a.jar",
-                "32dfd74bbd07dcd021525220f0c5e2ba",
-                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.2/full-arm64-v8a.jar").get().asFile,
+                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.3/full-arm64-v8a.jar",
+                "f2882a6d2f1ecbca215d0de691a50a5b",
+                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.3/full-arm64-v8a.jar").get().asFile,
             ),
             Triple(
-                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.2/full-armeabi-v7a.jar",
-                "d37491de4380c261c8fb30eafde1a4f0",
-                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.2/full-armeabi-v7a.jar").get().asFile,
+                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.3/full-armeabi-v7a.jar",
+                "549f56e07aef1a346d13e137581883d2",
+                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.3/full-armeabi-v7a.jar").get().asFile,
             ),
             Triple(
-                "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-x86_64.jar",
-                "44b7efdbaf3626d6b24afaf5d497a369",
-                layout.buildDirectory.file("v1.1.11/full-x86_64.jar").get().asFile,
+                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.3/full-x86_64.jar",
+                "4cb38a3d18ae6892fbb9ea91d5f2cc6d",
+                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.3/full-x86_64.jar").get().asFile,
             ),
             Triple(
-                "https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/full-x86.jar",
-                "e69a9bbd7fb587deb33dd10fecc2fecc",
-                layout.buildDirectory.file("v1.1.11/full-x86.jar").get().asFile,
+                "https://github.com/JenteJan/media-kit/releases/download/libmpv-android-0.42.0-chudder.3/full-x86.jar",
+                "2f6f64cfae5a7bde779974cafa2897fb",
+                layout.buildDirectory.file("libmpv-android-0.42.0-chudder.3/full-x86.jar").get().asFile,
             ),
         )
 
