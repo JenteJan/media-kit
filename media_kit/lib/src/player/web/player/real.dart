@@ -63,6 +63,10 @@ class WebPlayer extends PlatformPlayer {
         /* ..setAttribute('autoplay', 'false') */
         ..setAttribute('playsinline', 'true')
         ..pause();
+      // With a Chromecast in the house Chrome puts a cast button of its own on
+      // top of every video, controls or not. In Safari the same attribute
+      // would take AirPlay away.
+      if (!_isApple) element.setAttribute('disableremoteplayback', '');
       // Initialize or increment the instance count.
       globalContext[kInstanceCount] ??= 0.toJS;
       globalContext[kInstanceCount] =
@@ -1503,15 +1507,17 @@ class WebPlayer extends PlatformPlayer {
     }
   }
 
+  /// Safari, and every browser on an iPhone or iPad.
+  static final bool _isApple =
+      web.window.navigator.vendor.startsWith('Apple');
+
   bool _isHLS(String src) {
     // Apple's browsers play HLS best by themselves, and only so send it to an
     // AirPlay device. Chrome's own player, there since 2025, always fetches the
     // first two segments before it goes to the place asked for: with a server
     // that converts as it goes, that is a conversion started for nothing, and
     // twice the wait.
-    final isApple = web.window.navigator.vendor.startsWith('Apple');
-
-    if (isApple &&
+    if (_isApple &&
         element.canPlayType('application/vnd.apple.mpegurl') != '') {
       return false;
     }
