@@ -338,6 +338,7 @@ class WebPlayer extends PlatformPlayer {
 
       disposed = true;
 
+      _releaseHls();
       element
         ..src = ''
         ..load()
@@ -450,6 +451,7 @@ class WebPlayer extends PlatformPlayer {
         trackController.add(Track());
       }
 
+      _releaseHls();
       element
         ..src = ''
         ..load();
@@ -1442,7 +1444,24 @@ class WebPlayer extends PlatformPlayer {
     }
   }
 
+  /// What plays an HLS stream where the browser does not do so by itself.
+  Hls? _hls;
+
+  /// Lets go of the last stream's. It must happen before the element gets
+  /// another source: left alone, it goes on reloading a playlist without an
+  /// end, and stays behind with what it had loaded.
+  void _releaseHls() {
+    final hls = _hls;
+    _hls = null;
+    try {
+      hls?.destroy();
+    } catch (_) {
+      // Gone already.
+    }
+  }
+
   void _loadSource(Media media) {
+    _releaseHls();
     try {
       if (_isHLS(media.uri)) {
         void setHlsHTTPHeaders(web.XMLHttpRequest xhr, String url) {
@@ -1451,7 +1470,7 @@ class WebPlayer extends PlatformPlayer {
           }
         }
 
-        final hls = Hls(
+        final hls = _hls = Hls(
           HlsOptions(
             xhrSetup: media.httpHeaders != null
                 ? setHlsHTTPHeaders.toJS as XHRSetupCallback
@@ -1485,18 +1504,18 @@ class WebPlayer extends PlatformPlayer {
   }
 
   bool _isHLS(String src) {
-    final userAgent = web.window.navigator.userAgent;
-    final isAndroidChrome =
-        userAgent.contains("Android") && userAgent.contains("Chrome");
+    // Apple's browsers play HLS best by themselves, and only so send it to an
+    // AirPlay device. Chrome's own player, there since 2025, always fetches the
+    // first two segments before it goes to the place asked for: with a server
+    // that converts as it goes, that is a conversion started for nothing, and
+    // twice the wait.
+    final isApple = web.window.navigator.vendor.startsWith('Apple');
 
-    if (!isAndroidChrome &&
+    if (isApple &&
         element.canPlayType('application/vnd.apple.mpegurl') != '') {
       return false;
     }
-    if (isHLSSupported() && src.toLowerCase().contains('m3u8')) {
-      return true;
-    }
-    return false;
+    return src.toLowerCase().contains('m3u8') && isHLSSupported();
   }
 
   Future<void> _transition() async {
